@@ -63,8 +63,13 @@ class StdioTests(unittest.TestCase):
                     tools = call(2, "tools/list")["result"]["tools"]
                     self.assertEqual({tool["name"] for tool in tools}, {
                         "list_providers", "list_conversations", "list_messages", "read_message", "search_messages",
+                        "prepare_reply", "send_reply", "reply_status",
                     })
-                    self.assertTrue(all(tool["annotations"]["readOnlyHint"] for tool in tools))
+                    by_name = {tool["name"]: tool for tool in tools}
+                    self.assertTrue(by_name["list_messages"]["annotations"]["readOnlyHint"])
+                    self.assertFalse(by_name["send_reply"]["annotations"]["readOnlyHint"])
+                    self.assertTrue(by_name["send_reply"]["annotations"]["destructiveHint"])
+                    self.assertNotIn("confirmation", by_name["send_reply"]["inputSchema"]["properties"])
                     visible = call(3, "tools/call", {"name": "list_conversations", "arguments": {}})
                     self.assertIn("Synthetic channel", json.dumps(visible))
                     self.assertNotIn("SYNTHETIC_NOT_A_TOKEN", json.dumps(visible))
@@ -74,6 +79,13 @@ class StdioTests(unittest.TestCase):
                     self.assertTrue(denied["result"]["isError"])
                     self.assertIn("not allowlisted", json.dumps(denied))
                     self.assertNotIn("SYNTHETIC_NOT_A_TOKEN", json.dumps(denied))
+                    read_only = call(5, "tools/call", {
+                        "name": "prepare_reply", "arguments": {
+                            "provider": "discord", "conversation_id": "100", "message_id": "1", "text": "Example"
+                        },
+                    })
+                    self.assertTrue(read_only["result"]["isError"])
+                    self.assertIn("not enabled", json.dumps(read_only))
                 finally:
                     process.stdin.close()
                     try:

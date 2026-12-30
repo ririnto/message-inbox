@@ -238,8 +238,18 @@ class InboxTests(unittest.TestCase):
             path.chmod(0o600)
             config = read_config(directory, "discord")
             self.assertEqual(config.conversations[0].id, "100")
+            self.assertFalse(config.conversations[0].allow_reply)
             self.assertNotIn("PLACEHOLDER", repr(config))
             self.assertIsNone(read_config(directory, "telegram"))
+            path.write_text(json.dumps({"token": "PLACEHOLDER", "conversations": [
+                {"id": "100", "label": "Example", "allow_reply": True},
+            ]}))
+            self.assertTrue(read_config(directory, "discord").conversations[0].allow_reply)
+            path.write_text(json.dumps({"token": "PLACEHOLDER", "conversations": [
+                {"id": "100", "label": "Example", "allow_reply": "true"},
+            ]}))
+            with self.assertRaisesRegex(InboxError, "Invalid conversation reply permission"):
+                read_config(directory, "discord")
             if os.name == "posix":
                 path.chmod(0o644)
                 with self.assertRaisesRegex(InboxError, "must be private"):

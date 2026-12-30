@@ -13,7 +13,10 @@ resolution-markers = [
 ]
 
 [manifest]
-requirements = [{ name = "mcp", specifier = ">=2,<3" }]
+requirements = [
+    { name = "mcp", specifier = ">=2,<3" },
+    { name = "pydantic", specifier = ">=2,<3" },
+]
 
 [[package]]
 name = "annotated-types"
