@@ -1,21 +1,27 @@
 """Exercise the actual manifest command with an inert synthetic allowlist."""
 
+from argparse import ArgumentParser
 import json
 import os
 from pathlib import Path
 from queue import Queue
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class StdioTests(unittest.TestCase):
+    plugin_root = ROOT
+    packaged = False
+
     def test_manifest_entrypoint_lists_scopes_and_rejects_unlisted_reads(self):
-        manifest = json.loads((ROOT / "mcp.json").read_text())
+        manifest = json.loads((self.plugin_root / "mcp.json").read_text())
         config = manifest["mcpServers"]["message-inbox"]
         with tempfile.TemporaryDirectory() as folder:
             data = Path(folder)
@@ -25,7 +31,7 @@ class StdioTests(unittest.TestCase):
                 "conversations": [{"id": "100", "label": "Synthetic channel"}],
             }))
             file.chmod(0o600)
-            args = [arg.replace("${PLUGIN_ROOT}", str(ROOT)).replace("${PLUGIN_DATA}", folder)
+            args = [arg.replace("${PLUGIN_ROOT}", str(self.plugin_root)).replace("${PLUGIN_DATA}", folder)
                     for arg in config["args"]]
             with tempfile.TemporaryFile(mode="w+") as errors:
                 process = subprocess.Popen(
@@ -65,8 +71,8 @@ class StdioTests(unittest.TestCase):
                         "list_providers", "list_conversations", "list_messages", "read_message", "search_messages",
                         "prepare_reply", "send_reply", "reply_status",
                     }
-                    app_path = ROOT / "dist" / "index.html"
-                    if app_path.is_file():
+                    app_path = self.plugin_root / "dist" / "index.html"
+                    if self.packaged or app_path.is_file():
                         expected.add("open_inbox")
                     self.assertEqual({tool["name"] for tool in tools}, expected)
                     by_name = {tool["name"]: tool for tool in tools}
@@ -74,7 +80,7 @@ class StdioTests(unittest.TestCase):
                     self.assertFalse(by_name["send_reply"]["annotations"]["readOnlyHint"])
                     self.assertTrue(by_name["send_reply"]["annotations"]["destructiveHint"])
                     self.assertNotIn("confirmation", by_name["send_reply"]["inputSchema"]["properties"])
-                    if app_path.is_file():
+                    if self.packaged or app_path.is_file():
                         uri = by_name["open_inbox"]["_meta"]["ui"]["resourceUri"]
                         resources = call(6, "resources/list")["result"]["resources"]
                         resource = next(entry for entry in resources if entry["uri"] == uri)
@@ -118,4 +124,17 @@ class StdioTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    parser = ArgumentParser(add_help=False)
+    parser.add_argument("--plugin-archive", type=Path)
+    options, remaining = parser.parse_known_args()
+    if options.plugin_archive is None:
+        unittest.main(argv=[sys.argv[0], *remaining])
+    else:
+        with tempfile.TemporaryDirectory() as folder:
+            with ZipFile(options.plugin_archive) as archive:
+                if archive.testzip() is not None:
+                    raise ValueError("Plugin archive failed its integrity check.")
+                archive.extractall(folder)
+            StdioTests.plugin_root = Path(folder)
+            StdioTests.packaged = True
+            unittest.main(argv=[sys.argv[0], *remaining])
