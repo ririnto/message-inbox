@@ -61,17 +61,35 @@ class StdioTests(unittest.TestCase):
                     self.assertIn("serverInfo", init["result"])
                     send({"method": "notifications/initialized"})
                     tools = call(2, "tools/list")["result"]["tools"]
-                    self.assertEqual({tool["name"] for tool in tools}, {
+                    expected = {
                         "list_providers", "list_conversations", "list_messages", "read_message", "search_messages",
                         "prepare_reply", "send_reply", "reply_status",
-                    })
+                    }
+                    app_path = ROOT / "dist" / "index.html"
+                    if app_path.is_file():
+                        expected.add("open_inbox")
+                    self.assertEqual({tool["name"] for tool in tools}, expected)
                     by_name = {tool["name"]: tool for tool in tools}
                     self.assertTrue(by_name["list_messages"]["annotations"]["readOnlyHint"])
                     self.assertFalse(by_name["send_reply"]["annotations"]["readOnlyHint"])
                     self.assertTrue(by_name["send_reply"]["annotations"]["destructiveHint"])
                     self.assertNotIn("confirmation", by_name["send_reply"]["inputSchema"]["properties"])
+                    if app_path.is_file():
+                        uri = by_name["open_inbox"]["_meta"]["ui"]["resourceUri"]
+                        resources = call(6, "resources/list")["result"]["resources"]
+                        resource = next(entry for entry in resources if entry["uri"] == uri)
+                        self.assertEqual(resource["mimeType"], "text/html;profile=mcp-app")
+                        self.assertEqual(resource["_meta"]["ui"]["csp"]["connectDomains"], [])
+                        self.assertEqual(resource["_meta"]["ui"]["csp"]["resourceDomains"], [])
+                        contents = call(7, "resources/read", {"uri": uri})["result"]["contents"]
+                        self.assertEqual(contents[0]["text"], app_path.read_text())
+                        opened = call(8, "tools/call", {"name": "open_inbox", "arguments": {}})
+                        self.assertFalse(opened["result"].get("isError", False))
                     visible = call(3, "tools/call", {"name": "list_conversations", "arguments": {}})
-                    self.assertIn("Synthetic channel", json.dumps(visible))
+                    self.assertEqual(visible["result"]["structuredContent"]["result"], [
+                        {"provider": "discord", "coverage": "channel-history", "conversation_id": "100",
+                         "label": "Synthetic channel", "allow_reply": False}
+                    ])
                     self.assertNotIn("SYNTHETIC_NOT_A_TOKEN", json.dumps(visible))
                     denied = call(4, "tools/call", {
                         "name": "list_messages", "arguments": {"provider": "discord", "conversation_id": "999"},

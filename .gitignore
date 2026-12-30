@@ -5,3 +5,7 @@ dist/
 .env
 discord.json
 telegram.json
+
+node_modules/
+playwright-report/
+test-results/

@@ -3,7 +3,7 @@
 Message Inbox is an **experimental**, local Codex plugin for browsing messages from individually configured Discord and Telegram bots.
 It is built from scratch around a provider-scoped inbox, explicit conversation selection, and least privilege.
 
-## Current foundation
+## Features
 
 - Discover explicitly allowlisted conversations and read, page, or search one provider conversation through MCP.
 - Discord provides access to channel history when the bot has the required permissions.
@@ -17,6 +17,8 @@ It is built from scratch around a provider-scoped inbox, explicit conversation s
   Reply drafts expire after five minutes; recent outcome identifiers expire after one hour, without the reply text.
   Expired entries are evicted from bounded process memory on the next reply operation; in-flight outcomes cannot be retried.
   Restarting the plugin discards these records.
+- Open the interactive MCP inbox to browse conversations, inspect messages, or prepare a reply from the selected message.
+  It uses the host appearance and system language (English or Korean); language can be changed in Settings.
 - No message database, hidden synchronization, cross-provider account discovery, or telemetry.
 
 ## Local development
@@ -30,6 +32,18 @@ python -m unittest discover -s tests
 
 The first command is the local MCP stdio entry point, not an interactive terminal command.
 The included portable manifest and repository marketplace declare that entry point.
+To build the interactive resource from source, use Node.js and pnpm:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm exec playwright install chromium
+pnpm check
+```
+
+The build creates a self-contained `dist/index.html` resource, included in the CI plugin ZIP.
+Without the resource, the stdio server exposes its text-based MCP tools only.
+Once the built plugin is loaded in a compatible host, invoke `open_inbox`; the app communicates exclusively through the host's MCP bridge.
 The current development package has not been installed in Codex or verified with live provider accounts.
 
 ## Configure access
@@ -69,7 +83,7 @@ Results returned to the host may appear in the user's conversation history; the 
 `server.py` exposes that boundary through the official MCP SDK.
 The portable plugin manifest, MCP configuration and repo marketplace describe local packaging without distributing credentials.
 `replies.py` owns ephemeral reply preparation and single-attempt dispatch.
-The interactive MCP App, language settings and richer inbox interaction remain independent follow-up milestones.
+The interactive app uses the official MCP Apps SDK, with no direct provider connections, external assets, or saved message content.
 
 ## References
 

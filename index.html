@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Message Inbox</title>
+</head>
+<body>
+  <div class="shell">
+    <header class="masthead">
+      <div>
+        <p class="eyebrow" data-i18n="workspace"></p>
+        <h1>Message Inbox</h1>
+      </div>
+      <button id="settings" type="button" data-i18n="settings"></button>
+    </header>
+    <p id="notice" role="status" class="notice"></p>
+    <main class="workspace">
+      <section class="scopes">
+        <h2 data-i18n="conversations"></h2>
+        <ul id="providers" class="provider-list" role="list"></ul>
+        <ul id="conversations" class="rows" role="list"></ul>
+      </section>
+      <section class="messages" aria-labelledby="message-heading">
+        <h2 id="message-heading" data-i18n="messages" tabindex="-1"></h2>
+        <p id="coverage" class="muted"></p>
+        <search>
+          <form id="search-form">
+            <label for="query" data-i18n="searchLabel"></label>
+            <div class="controls">
+              <input type="search" id="query" name="query" maxlength="200" autocomplete="off" enterkeyhint="search" disabled>
+              <button type="button" id="search-button" data-i18n="search" disabled></button>
+              <button type="button" id="clear" data-i18n="clear" disabled></button>
+            </div>
+          </form>
+        </search>
+        <p id="page-info" class="muted"></p>
+        <ol id="messages" class="rows" role="list"></ol>
+        <div class="controls end">
+          <button id="next" type="button" data-i18n="next" disabled></button>
+        </div>
+      </section>
+      <section class="detail" aria-labelledby="detail-heading">
+        <h2 id="detail-heading" data-i18n="detail" tabindex="-1"></h2>
+        <div id="detail"></div>
+        <form id="reply-form" hidden>
+          <label for="reply" data-i18n="replyLabel"></label>
+          <textarea id="reply" name="reply" required maxlength="2000" rows="4" aria-describedby="reply-hint"></textarea>
+          <p id="reply-hint" class="muted" data-i18n="replyHint"></p>
+          <button type="button" id="prepare" data-i18n="prepare"></button>
+        </form>
+        <div id="draft" hidden>
+          <h3 data-i18n="draft"></h3>
+          <dl id="draft-target"></dl>
+          <p id="draft-text" class="message-text"></p>
+          <div class="controls">
+            <button id="send" class="primary" type="button" data-i18n="confirm"></button>
+            <button id="cancel" type="button" data-i18n="cancel"></button>
+            <button id="status" type="button" data-i18n="status" hidden></button>
+          </div>
+          <p id="reply-status" role="status"></p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <dialog id="settings-dialog" aria-labelledby="settings-heading">
+    <form method="dialog">
+      <h2 id="settings-heading" data-i18n="settings"></h2>
+      <label for="locale" data-i18n="language"></label>
+      <select id="locale" name="locale">
+        <option value="system" data-i18n="system"></option>
+        <option value="en">English</option>
+        <option value="ko">한국어</option>
+      </select>
+      <button id="settings-close" type="button" data-i18n="done"></button>
+    </form>
+  </dialog>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
