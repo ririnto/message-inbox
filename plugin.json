@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "message-inbox",
+  "version": "0.1.0",
+  "description": "Experimental, scoped inbox for Discord and Telegram bot messages.",
+  "repository": "https://github.com/ririnto/message-inbox",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "Message Inbox",
+        "shortDescription": "Browse Discord and Telegram bot messages",
+        "longDescription": "An experimental local inbox with explicitly configured conversations and separate provider credentials.",
+        "category": "Productivity",
+        "capabilities": ["Read"]
+      }
+    }
+  }
+}

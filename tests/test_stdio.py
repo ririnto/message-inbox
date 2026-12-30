@@ -1,0 +1,91 @@
+"""Exercise the actual manifest command with an inert synthetic allowlist."""
+
+import json
+import os
+from pathlib import Path
+from queue import Queue
+import subprocess
+import tempfile
+import threading
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class StdioTests(unittest.TestCase):
+    def test_manifest_entrypoint_lists_scopes_and_rejects_unlisted_reads(self):
+        manifest = json.loads((ROOT / "mcp.json").read_text())
+        config = manifest["mcpServers"]["message-inbox"]
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            file = data / "discord.json"
+            file.write_text(json.dumps({
+                "token": "SYNTHETIC_NOT_A_TOKEN",
+                "conversations": [{"id": "100", "label": "Synthetic channel"}],
+            }))
+            file.chmod(0o600)
+            args = [arg.replace("${PLUGIN_ROOT}", str(ROOT)).replace("${PLUGIN_DATA}", folder)
+                    for arg in config["args"]]
+            with tempfile.TemporaryFile(mode="w+") as errors:
+                process = subprocess.Popen(
+                    [config["command"], *args], cwd=folder,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True,
+                    env={**os.environ, "UV_NO_PROGRESS": "1"},
+                )
+                messages = Queue()
+
+                def consume():
+                    for line in process.stdout:
+                        messages.put(line)
+
+                thread = threading.Thread(target=consume, daemon=True)
+                thread.start()
+
+                def send(message):
+                    process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+                    process.stdin.flush()
+
+                def call(index, method, params=None):
+                    send({"id": index, "method": method, "params": params or {}})
+                    while True:
+                        value = json.loads(messages.get(timeout=90))
+                        if value.get("id") == index:
+                            return value
+
+                try:
+                    init = call(1, "initialize", {
+                        "protocolVersion": "2025-11-25", "capabilities": {},
+                        "clientInfo": {"name": "synthetic-test", "version": "1"},
+                    })
+                    self.assertIn("serverInfo", init["result"])
+                    send({"method": "notifications/initialized"})
+                    tools = call(2, "tools/list")["result"]["tools"]
+                    self.assertEqual({tool["name"] for tool in tools}, {
+                        "list_providers", "list_conversations", "list_messages", "read_message", "search_messages",
+                    })
+                    self.assertTrue(all(tool["annotations"]["readOnlyHint"] for tool in tools))
+                    visible = call(3, "tools/call", {"name": "list_conversations", "arguments": {}})
+                    self.assertIn("Synthetic channel", json.dumps(visible))
+                    self.assertNotIn("SYNTHETIC_NOT_A_TOKEN", json.dumps(visible))
+                    denied = call(4, "tools/call", {
+                        "name": "list_messages", "arguments": {"provider": "discord", "conversation_id": "999"},
+                    })
+                    self.assertTrue(denied["result"]["isError"])
+                    self.assertIn("not allowlisted", json.dumps(denied))
+                    self.assertNotIn("SYNTHETIC_NOT_A_TOKEN", json.dumps(denied))
+                finally:
+                    process.stdin.close()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                    process.stdout.close()
+                    thread.join(timeout=5)
+                    errors.seek(0)
+                    self.assertNotIn("SYNTHETIC_NOT_A_TOKEN", errors.read())
+
+
+if __name__ == "__main__":
+    unittest.main()
