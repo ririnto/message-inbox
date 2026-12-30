@@ -11,8 +11,12 @@ It is built from scratch around a provider-scoped inbox, explicit conversation s
   The adapter does not acknowledge or discard pending updates; at most the first 100 are visible.
   This intentionally does not replace a bot's existing update consumer.
 - Search examines one bounded page and supplies the underlying provider- and conversation-scoped continuation cursor, including when no records match.
-- No send or reply tool is available yet.
-  Planned replies will require a deliberate target and confirmation; an ambiguous send will not be retried automatically.
+- Prepare replies to selected messages only in conversations with explicit reply permission.
+  Sending requires host-rendered user confirmation of the draft.
+  An ambiguous send is marked uncertain and is not retried automatically.
+  Reply drafts expire after five minutes; recent outcome identifiers expire after one hour, without the reply text.
+  Expired entries are evicted from bounded process memory on the next reply operation; in-flight outcomes cannot be retried.
+  Restarting the plugin discards these records.
 - No message database, hidden synchronization, cross-provider account discovery, or telemetry.
 
 ## Local development
@@ -37,7 +41,7 @@ Each provider has its own file named `discord.json` or `telegram.json`, formatte
 {
   "token": "YOUR_BOT_TOKEN",
   "conversations": [
-    {"id": "123456789", "label": "Example"}
+    {"id": "123456789", "label": "Example", "allow_reply": false}
   ]
 }
 ```
@@ -46,6 +50,13 @@ Use only synthetic placeholder identifiers in shared examples.
 Use mode 0600 on POSIX systems and a user-private directory or equivalent access controls on other systems.
 An absent provider file disables that provider. Invalid configuration affects only that provider.
 Do not reuse a token across providers.
+Omitting `allow_reply` leaves that conversation read-only.
+Enable it only for an intended conversation and restart the stdio server after changing settings.
+For replies, the host must support interactive MCP elicitation and obtain the user's choice; the model cannot supply a confirmation tool argument.
+The confirmation shows the exact provider, conversation, message, thread and reply as JSON; line breaks in the reply appear as escaped values.
+Control and bidirectional formatting characters are rejected in replies and destination labels.
+Do not retry an uncertain reply before manually checking the provider.
+Discord replies suppress mentions, including reply notifications; Telegram replies with apparent mentions are rejected because the Bot API has no equivalent mention suppression option.
 For Discord, grant access only to the intended channels, with View Channel and Read Message History permissions and the Message Content intent where necessary.
 For Telegram, use a dedicated bot in explicitly approved chats; the Bot API cannot filter the pending queue by chat server-side.
 Do not add a webhook or change an existing consumer configuration to use this plugin.
@@ -57,7 +68,8 @@ Results returned to the host may appear in the user's conversation history; the 
 `inbox.py` defines the scope boundary, bounded provider adapters and normalized messages.
 `server.py` exposes that boundary through the official MCP SDK.
 The portable plugin manifest, MCP configuration and repo marketplace describe local packaging without distributing credentials.
-The interactive MCP App, confirmation-safe sends, language settings and richer inbox interaction are independent follow-up milestones.
+`replies.py` owns ephemeral reply preparation and single-attempt dispatch.
+The interactive MCP App, language settings and richer inbox interaction remain independent follow-up milestones.
 
 ## References
 

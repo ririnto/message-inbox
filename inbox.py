@@ -17,6 +17,14 @@ class InboxError(Exception):
     """A safe error suitable for displaying to the inbox user."""
 
 
+class SendRejected(InboxError):
+    """The provider explicitly rejected the send."""
+
+
+class SendUncertain(InboxError):
+    """The request may have been accepted; do not resend it automatically."""
+
+
 def decimal_id(value, signed=False):
     pattern = r"-?[1-9][0-9]{0,19}" if signed else r"[1-9][0-9]{0,19}"
     if not isinstance(value, str) or not re.fullmatch(pattern, value):
@@ -37,6 +45,7 @@ def integer_id(value, signed=False):
 class Conversation:
     id: str
     label: str
+    allow_reply: bool = False
 
 
 @dataclass(frozen=True, repr=False)
@@ -68,12 +77,15 @@ def read_config(data_dir: Path, provider: str):
             raise InboxError("Invalid conversation allowlist.")
         entries = []
         for item in conversations:
-            if not isinstance(item, dict) or set(item) != {"id", "label"}:
+            if not isinstance(item, dict) or set(item) not in ({"id", "label"}, {"id", "label", "allow_reply"}):
                 raise InboxError("Invalid conversation allowlist.")
             label = item["label"]
             if not isinstance(label, str) or not 1 <= len(label) <= 100:
                 raise InboxError("Invalid conversation label.")
-            entries.append(Conversation(decimal_id(item["id"], provider == "telegram"), label))
+            allow_reply = item.get("allow_reply", False)
+            if type(allow_reply) is not bool:
+                raise InboxError("Invalid conversation reply permission.")
+            entries.append(Conversation(decimal_id(item["id"], provider == "telegram"), label, allow_reply))
         if len({entry.id for entry in entries}) != len(entries):
             raise InboxError("Duplicate conversation identifiers.")
         return ProviderConfig(token, tuple(entries))
@@ -105,6 +117,28 @@ class HttpTransport:
             raise InboxError(f"Provider request failed (HTTP {exc.code}).") from None
         except (URLError, TimeoutError, OSError, HTTPException, UnicodeError, ValueError, RecursionError):
             raise InboxError("Provider request failed.") from None
+
+
+    def post(self, url, body, headers=None):
+        try:
+            request = Request(
+                url,
+                data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json", **(headers or {})},
+                method="POST",
+            )
+            with self.opener.open(request, timeout=15) as response:
+                payload = response.read(4 * 1024 * 1024 + 1)
+                if len(payload) > 4 * 1024 * 1024:
+                    raise SendUncertain("Provider response exceeds the size limit.")
+                return json.loads(payload)
+        except HTTPError as exc:
+            exc.close()
+            if exc.code in {400, 401, 403, 404, 429}:
+                raise SendRejected(f"Provider rejected the reply (HTTP {exc.code}).") from None
+            raise SendUncertain("The reply outcome is uncertain.") from None
+        except (URLError, TimeoutError, OSError, HTTPException, UnicodeError, ValueError, RecursionError):
+            raise SendUncertain("The reply outcome is uncertain.") from None
 
 
 def object_value(value):
@@ -185,6 +219,22 @@ class Discord:
         return record
 
 
+    def reply(self, conversation, message_id, text, thread_id=None):
+        response = object_value(self.transport.post(
+            f"https://discord.com/api/v10/channels/{conversation}/messages",
+            {
+                "content": text,
+                "message_reference": {"message_id": message_id, "fail_if_not_exists": True},
+                "allowed_mentions": {"parse": [], "replied_user": False},
+            },
+            {"Authorization": f"Bot {self.config.token}"},
+        ))
+        reference = object_value(response.get("message_reference"))
+        if response.get("channel_id") != conversation or reference.get("message_id") != message_id:
+            raise SendUncertain("The reply outcome is uncertain.")
+        return decimal_id(response.get("id"))
+
+
 class Telegram:
     name = "telegram"
     coverage = "pending-bot-updates"
@@ -223,12 +273,15 @@ class Telegram:
                 timestamp = datetime.fromtimestamp(date, timezone.utc).isoformat()
             except (ValueError, OverflowError, OSError):
                 raise InboxError("Invalid provider response.") from None
-            records[message_id] = normalized(
+            record = normalized(
                 self.name, conversation, message_id,
                 text_value(author.get("username")) or text_value(author.get("first_name")) or text_value(author.get("title")),
                 text_value(source.get("text")) or text_value(source.get("caption")),
                 timestamp,
             )
+            if source.get("message_thread_id") is not None:
+                record["thread_id"] = integer_id(source["message_thread_id"])
+            records[message_id] = record
         return sorted(records.values(), key=lambda row: int(row["message_id"]), reverse=True), len(updates) == 100
 
     def page(self, conversation, limit, before):
@@ -247,6 +300,31 @@ class Telegram:
             if record["message_id"] == message_id:
                 return record
         raise InboxError("Message is not present in the pending bot updates.")
+
+
+    def reply(self, conversation, message_id, text, thread_id=None):
+        body = {
+            "chat_id": int(conversation),
+            "text": text,
+            "reply_parameters": {"message_id": int(message_id), "allow_sending_without_reply": False},
+        }
+        if thread_id is not None:
+            body["message_thread_id"] = int(thread_id)
+        response = object_value(self.transport.post(
+            f"https://api.telegram.org/bot{self.config.token}/sendMessage", body
+        ))
+        if response.get("ok") is False and response.get("error_code") in {400, 401, 403, 404, 429}:
+            raise SendRejected("Telegram rejected the reply.")
+        if response.get("ok") is not True:
+            raise SendUncertain("The reply outcome is uncertain.")
+        result = object_value(response.get("result"))
+        chat = object_value(result.get("chat"))
+        reference = object_value(result.get("reply_to_message"))
+        if integer_id(chat.get("id"), signed=True) != conversation or integer_id(reference.get("message_id")) != message_id:
+            raise SendUncertain("The reply outcome is uncertain.")
+        if thread_id is not None and integer_id(result.get("message_thread_id")) != thread_id:
+            raise SendUncertain("The reply outcome is uncertain.")
+        return integer_id(result.get("message_id"))
 
 
 class Inbox:
@@ -285,7 +363,7 @@ class Inbox:
 
     def conversations(self):
         return [
-            {"provider": name, "coverage": adapter.coverage, "conversation_id": entry.id, "label": entry.label}
+            {"provider": name, "coverage": adapter.coverage, "conversation_id": entry.id, "label": entry.label, "allow_reply": entry.allow_reply}
             for name, adapter in self.adapters.items()
             for entry in adapter.config.conversations
         ]
@@ -300,6 +378,13 @@ class Inbox:
         if conversation not in {entry.id for entry in adapter.config.conversations}:
             raise InboxError("Conversation is not allowlisted.")
         return adapter
+
+    def reply_scope(self, provider, conversation):
+        adapter = self.scope(provider, conversation)
+        entry = next(row for row in adapter.config.conversations if row.id == conversation)
+        if not entry.allow_reply:
+            raise InboxError("Replies are not enabled for this conversation.")
+        return adapter, entry
 
     def list(self, provider, conversation, limit=20, cursor=None, query=None):
         adapter = self.scope(provider, conversation)
