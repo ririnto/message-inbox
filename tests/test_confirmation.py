@@ -17,9 +17,38 @@ async def check_confirmation():
     from mcp.shared.exceptions import MCPError
     from mcp.types import ElicitResult
     from server import create_server
-    from test_replies import FakeTransport, configured_inbox
+    from test_replies import FakeTransport, configured_inbox, discord_source
+
+    class ReadTransport(FakeTransport):
+        def get(self, url, headers=None):
+            self.reads.append((url, headers))
+            record = discord_source()
+            return [record] if "messages?" in url else record
 
     for mode in ("auto", "legacy"):
+        read_transport = ReadTransport()
+        read_server = create_server(configured_inbox(read_transport))
+        async with Client(read_server, mode=mode) as client:
+            scope = {"provider": "discord", "conversation_id": "100"}
+            record = {
+                **scope, "message_id": "20", "sender": "Example",
+                "text": "Synthetic original", "timestamp": "2026-01-01T12:00:00Z",
+            }
+            page = {**scope, "coverage": "channel-history", "messages": [record],
+                    "scanned": 1, "next_cursor": None, "pending_queue_limit_reached": False}
+            for name, args, expected in (
+                ("list_messages", scope, page),
+                ("read_message", {**scope, "message_id": "20"}, record),
+                ("search_messages", {**scope, "query": "original"}, page),
+                ("search_messages", {**scope, "query": "absent"}, {**page, "messages": []}),
+            ):
+                result = await client.call_tool(name, args)
+                assert not result.is_error
+                assert result.structured_content is None
+                assert len(result.content) == 1
+                assert json.loads(result.content[0].text) == expected
+        assert len(read_transport.reads) == 4 and not read_transport.posts
+        print(f"{mode}: genuine SDK text-only list/read/search results decoded")
         transport = FakeTransport()
         server = create_server(configured_inbox(transport))
         shown = []

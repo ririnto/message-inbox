@@ -68,7 +68,7 @@ async function mount(page, { locale = "en-US", theme = "light", structuredLists 
     });
     frame.srcdoc = html;
   }, { html, locale, theme, structuredLists });
-  return page.frameLocator("iframe");
+  return page.frameLocator('iframe[title="Message Inbox"]');
 }
 
 test("actual built resource browses explicit scopes, searches, paginates, and requests one confirmed reply", async ({ page }) => {
@@ -113,6 +113,20 @@ test("actual built resource browses explicit scopes, searches, paginates, and re
 
 test("rejects stale responses and respects Korean host language, theme and settings override", async ({ page }) => {
   const frame = await mount(page, { locale: "ko-KR", theme: "dark", structuredLists: false });
+  await expect(frame.getByRole("heading", { name: "대화" })).toBeVisible();
+  await expect(frame.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.evaluate(() => {
+    const intruder = document.createElement("iframe");
+    intruder.hidden = true;
+    intruder.srcdoc = "<script>parent.frames[0].postMessage({jsonrpc:'2.0',method:'ui/notifications/host-context-changed',params:{locale:'en-US',theme:'light'}},'*');parent.postMessage('synthetic spoof attempted','*');<\/script>";
+    window.addEventListener("message", (event) => {
+      if (event.source === intruder.contentWindow && event.data === "synthetic spoof attempted") {
+        window.spoofAttempted = true;
+      }
+    });
+    document.body.append(intruder);
+  });
+  await expect.poll(() => page.evaluate(() => window.spoofAttempted)).toBe(true);
   await expect(frame.getByRole("heading", { name: "대화" })).toBeVisible();
   await expect(frame.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.evaluate(() => { window.delayDiscord = true; });
