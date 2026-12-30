@@ -2,7 +2,7 @@
   "name": "@message-inbox/formal-verification",
   "private": true,
   "scripts": {
-    "check:models": "tlaplus check ReplyDispatch.tla --config ReplyDispatch.cfg && lean-verify --project \"$(pwd)\"",
+    "check:models": "tlaplus check assets/reply-dispatch/ReplyDispatch.tla --config assets/reply-dispatch/ReplyDispatch.cfg && lean-verify --project \"$(pwd)/assets/cursor-scope\"",
     "check:implementation": "cd ../../.. && python -m unittest discover -s tests -p test_formal_contract.py",
     "check": "pnpm check:models && pnpm check:implementation"
   },

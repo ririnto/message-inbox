@@ -22,8 +22,8 @@ Last source correspondence: `0ce10f4a561fba723794213ed19245c81b57377b`.
 
 | Property | Formal model | Actual code | Runtime evidence |
 | --- | --- | --- | --- |
-| One draft produces at most one provider send attempt, including simultaneous confirmations, lost responses, and purge. | `ReplyDispatch.tla`, `SingleAttempt` | `replies.py`: `Replies.dispatch`, `Replies.purge` | `tests/test_replies.py` confirmation, uncertain, concurrent, and HTTP transport checks; `tests/test_formal_contract.py` in-flight expiry and retry check |
-| An encoded cursor cannot be accepted under a different provider or conversation. | `CursorScope.lean`, `CursorScope.scopedCursor` | `inbox.py`: `decimal_id`, `Inbox.scope`, `Inbox.list` | `tests/test_formal_contract.py` cross-product of configured scopes and boundary identifiers; `tests/test_inbox.py` rejected cursors and actual pagination |
+| One draft produces at most one provider send attempt, including simultaneous confirmations, lost responses, and purge. | `assets/reply-dispatch/ReplyDispatch.tla`, `SingleAttempt` | `replies.py`: `Replies.dispatch`, `Replies.purge` | `tests/test_replies.py` confirmation, uncertain, concurrent, and HTTP transport checks; `tests/test_formal_contract.py` in-flight expiry and retry check |
+| An encoded cursor cannot be accepted under a different provider or conversation. | `assets/cursor-scope/CursorScope.lean`, `CursorScope.scopedCursor` | `inbox.py`: `decimal_id`, `Inbox.scope`, `Inbox.list` | `tests/test_formal_contract.py` cross-product of configured scopes and boundary identifiers; `tests/test_inbox.py` rejected cursors and actual pagination |
 
 In TLA+, one already prepared draft has three distinct confirmation invocation slots; repeated requests are separate slots.
 `Claim` is the lock-protected removal from pending and insertion of the dispatching outcome; `Post` represents the caller's one provider request after releasing the lock; `Complete` publishes sent, rejected, or uncertain; `Purge` can discard pending or terminal outcomes when their deadlines pass, but cannot discard dispatching.
