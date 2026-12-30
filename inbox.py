@@ -280,11 +280,12 @@ class Telegram:
 
     def updates(self, offset=None):
         query = {"timeout": 0, "limit": 100}
-        if offset is not None:
-            query["offset"] = int(decimal_id(str(offset)))
-        result = object_value(self.transport.get(
-            f"https://api.telegram.org/bot{self.config.token}/getUpdates?{urlencode(query)}"
-        ))
+        url = f"https://api.telegram.org/bot{self.config.token}/getUpdates"
+        if offset is None:
+            response = self.transport.get(f"{url}?{urlencode(query)}")
+        else:
+            response = self.transport.post(url, {**query, "offset": int(decimal_id(str(offset)))})
+        result = object_value(response)
         if result.get("ok") is not True:
             raise InboxError("Telegram could not return pending updates.")
         updates = list_value(result.get("result"))

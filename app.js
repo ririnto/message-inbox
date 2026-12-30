@@ -4,7 +4,7 @@ import dictionaries from "./locale.json";
 import "./app.css";
 
 const $ = (id) => document.getElementById(id);
-const app = new App({ name: "Message Inbox", version: "0.3.0" }, {}, { strict: true, autoResize: true, webMcpBridge: false });
+const app = new App({ name: "Message Inbox", version: "0.4.0" }, {}, { strict: true, autoResize: true, webMcpBridge: false });
 // The SDK's default transport logs full JSON-RPC payloads to the console.
 // Only accept host-window messages and never log message contents.
 const transport = {

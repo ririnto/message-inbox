@@ -148,7 +148,7 @@ def create_server(inbox, app_path: Path | None = None):
 
         @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True), structured_output=True)
         def acknowledge_telegram_updates(draft_id: str, confirmation: Annotated[ConfirmReply, Resolve(ask_acknowledgment)]) -> dict[str, object]:
-            """Acknowledge only the exact previously inspected batch after host confirmation. Do not automatically retry uncertainty."""
+            """Acknowledge only the checked normalized prefix after host confirmation. Do not automatically retry uncertainty."""
             with provider_errors():
                 return owner.acknowledge(draft_id, confirmation.confirmed)
 

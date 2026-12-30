@@ -1,10 +1,12 @@
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit, parse_qs
 import json
 import unittest
 
-from inbox import Conversation, Inbox, InboxError, ProviderConfig, read_config
+from inbox import Conversation, HttpTransport, Inbox, InboxError, ProviderConfig, read_config
 
 
 def update(update_id, message_id, chat=-100, text="Synthetic text"):
@@ -27,13 +29,19 @@ class QueueTransport:
     def get(self, url, headers=None):
         query = parse_qs(urlsplit(url).query)
         assert query.get("limit") == ["100"] and query.get("timeout") == ["0"]
-        assert "allowed_updates" not in query
-        offset = int(query["offset"][0]) if "offset" in query else None
+        assert "allowed_updates" not in query and "offset" not in query
+        self.offsets.append(None)
+        return {"ok": True, "result": self.updates[:100]}
+
+    def post(self, url, body, headers=None):
+        assert urlsplit(url).path.endswith("/getUpdates") and not urlsplit(url).query
+        assert set(body) == {"limit", "timeout", "offset"}
+        assert body["limit"] == 100 and body["timeout"] == 0 and type(body["offset"]) is int
+        offset = body["offset"]
         self.offsets.append(offset)
-        if offset is not None:
-            self.updates = [entry for entry in self.updates if entry["update_id"] >= offset]
-            if self.interrupted:
-                raise InboxError("Synthetic interrupted response.")
+        self.updates = [entry for entry in self.updates if entry["update_id"] >= offset]
+        if self.interrupted:
+            raise InboxError("Synthetic interrupted response.")
         return {"ok": True, "result": self.updates[:100]}
 
 
@@ -125,6 +133,62 @@ class TelegramQueueTests(unittest.TestCase):
         restarted = owned_inbox(transport)
         with self.assertRaises(InboxError):
             restarted.read("telegram", "-100", "20")
+
+    def test_acknowledgment_uses_real_post_json_and_reads_use_offset_free_get(self):
+        calls = []
+        pending = [update(11, 20)]
+
+        class Handler(BaseHTTPRequestHandler):
+            def respond(self):
+                body = json.dumps({"ok": True, "result": pending}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                calls.append(("GET", self.path, None))
+                self.respond()
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append(("POST", self.path, body))
+                pending[:] = [entry for entry in pending if entry["update_id"] >= body["offset"]]
+                self.respond()
+
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+
+            class LocalTransport(HttpTransport):
+                def local(self, url):
+                    target = urlsplit(url)
+                    path = target.path.rsplit("/", 1)[-1]
+                    return f"http://127.0.0.1:{server.server_port}/{path}" + (f"?{target.query}" if target.query else "")
+
+                def get(self, url, headers=None):
+                    return super().get(self.local(url), headers)
+
+                def post(self, url, body, headers=None):
+                    return super().post(self.local(url), body, headers)
+
+            try:
+                owner = owned_inbox(LocalTransport()).telegram_owner()
+                draft = owner.prepare_ack()
+                assert owner.acknowledge(draft["draft_id"], True)["status"] == "acknowledged"
+            finally:
+                server.shutdown()
+                thread.join()
+
+        self.assertEqual(calls, [
+            ("GET", "/getUpdates?timeout=0&limit=100", None),
+            ("GET", "/getUpdates?timeout=0&limit=100", None),
+            ("POST", "/getUpdates", {"timeout": 0, "limit": 100, "offset": 12}),
+        ])
 
     def test_session_retention_is_bounded_and_recent_messages_remain(self):
         transport = QueueTransport([])

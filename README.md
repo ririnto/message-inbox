@@ -83,11 +83,12 @@ Use `prepare_telegram_acknowledgment` to inspect the pending batch, then `acknow
 The host asks for explicit user confirmation before the server acknowledges anything.
 A prepared acknowledgment expires after two minutes. The next acknowledgment operation discards an expired draft.
 Acknowledgment removes updates from Telegram's queue.
-It fails closed if an observed update is unallowlisted, non-text, unsupported, malformed, or if the prepared batch changed.
+It fails closed if an observed update is unallowlisted, non-text, unsupported, malformed, or if the prepared normalized prefix changed.
 No webhook or subscription setting is modified.
 
-The plugin retains normalized message text and metadata only in process memory, up to 200 messages and 4 MiB.
+The plugin retains normalized message text and metadata only in process memory, up to 200 messages and 4 MiB of serialized normalized records.
 Restart or eviction permanently discards the local copy.
+Browsing retained messages still requires a successful pending-update request; it is not an offline history.
 An interrupted acknowledgment can be uncertain; do not retry automatically.
 Inspect the pending queue again to reconcile.
 Read, search, and list operations never acknowledge pending updates.
