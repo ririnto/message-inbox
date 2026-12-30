@@ -1,7 +1,7 @@
 {
   "en": {
     "workspace": "Local messaging workspace", "settings": "Settings", "conversations": "Conversations", "messages": "Messages", "detail": "Message details",
-    "searchLabel": "Search this conversation", "search": "Search", "clear": "Clear", "next": "Next page", "language": "Language", "system": "System language", "done": "Done",
+    "searchLabel": "Search this conversation", "search": "Search", "clear": "Clear", "previous": "Previous page", "next": "Next page", "page": "Page", "language": "Language", "system": "System language", "done": "Done",
     "choose": "Select an allowed conversation to read its messages.", "selectMessage": "Select a message to inspect.", "loading": "Loading…",
     "configured": "Configured", "unconfigured": "Not configured", "invalid": "Invalid configuration", "emptyScopes": "No allowed conversations. Configure providers locally.",
     "discordCoverage": "Discord channel history · paged", "telegramCoverage": "Telegram pending bot updates only · no history or acknowledgment", "telegramRetained": "Telegram pending updates and session-retained text · no persistent history", "queueLimit": "Pending update limit reached; older updates may be unavailable.",
@@ -13,7 +13,7 @@
   },
   "ko": {
     "workspace": "로컬 메시지 워크스페이스", "settings": "설정", "conversations": "대화", "messages": "메시지", "detail": "메시지 상세",
-    "searchLabel": "현재 대화 검색", "search": "검색", "clear": "초기화", "next": "다음 페이지", "language": "언어", "system": "시스템 언어", "done": "완료",
+    "searchLabel": "현재 대화 검색", "search": "검색", "clear": "초기화", "previous": "이전 페이지", "next": "다음 페이지", "page": "페이지", "language": "언어", "system": "시스템 언어", "done": "완료",
     "choose": "허용된 대화를 선택하여 메시지를 확인하세요.", "selectMessage": "메시지를 선택하여 상세 내용을 확인하세요.", "loading": "불러오는 중…",
     "configured": "설정됨", "unconfigured": "미설정", "invalid": "잘못된 설정", "emptyScopes": "허용된 대화가 없습니다. 로컬에서 연결을 설정하세요.",
     "discordCoverage": "Discord 채널 기록 · 페이지 단위", "telegramCoverage": "Telegram 대기 중인 봇 업데이트만 표시 · 기록 및 수신 확인 없음", "telegramRetained": "Telegram 대기 업데이트 및 세션 보존 텍스트 · 영구 기록 없음", "queueLimit": "대기 업데이트 한도에 도달했습니다. 이전 업데이트가 없을 수 있습니다.",
