@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "message-inbox",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Experimental, scoped inbox for Discord and Telegram bot messages.",
   "repository": "https://github.com/ririnto/message-inbox",
   "extensions": {

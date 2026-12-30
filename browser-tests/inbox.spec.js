@@ -3,13 +3,13 @@ import { readFile } from "node:fs/promises";
 
 const html = await readFile(new URL("../dist/index.html", import.meta.url), "utf8");
 
-async function mount(page, { locale = "en-US", theme = "light", structuredLists = true } = {}) {
+async function mount(page, { locale = "en-US", theme = "light", structuredLists = true, ownedTelegram = false } = {}) {
   await page.setContent("<style>body{margin:0}iframe{border:0;width:100%;height:100vh}</style><iframe title='Message Inbox' sandbox='allow-scripts'></iframe>");
-  await page.evaluate(({ html, locale, theme, structuredLists }) => {
+  await page.evaluate(({ html, locale, theme, structuredLists, ownedTelegram }) => {
     const frame = document.querySelector("iframe");
     const scopes = [
       { provider: "discord", conversation_id: "100", label: "Synthetic engineering", allow_reply: true, coverage: "channel-history" },
-      { provider: "telegram", conversation_id: "-100", label: "Synthetic notices", allow_reply: false, coverage: "pending-bot-updates" }
+      { provider: "telegram", conversation_id: "-100", label: "Synthetic notices", allow_reply: false, coverage: ownedTelegram ? "pending-and-session-retained" : "pending-bot-updates" }
     ];
     window.recordedCalls = [];
     window.hostMessages = [];
@@ -67,7 +67,7 @@ async function mount(page, { locale = "en-US", theme = "light", structuredLists 
       }
     });
     frame.srcdoc = html;
-  }, { html, locale, theme, structuredLists });
+  }, { html, locale, theme, structuredLists, ownedTelegram });
   return page.frameLocator('iframe[title="Message Inbox"]');
 }
 
@@ -155,3 +155,13 @@ for (const width of [320, 768, 1280]) {
     await page.screenshot({ path: testInfo.outputPath("inbox.png"), fullPage: true });
   });
 }
+
+test("opted-in Telegram coverage identifies session retention without acknowledging on read", async ({ page }) => {
+  const frame = await mount(page, { ownedTelegram: true });
+  await frame.getByRole("button", { name: /Synthetic notices/ }).click();
+  await expect(frame.getByText(/Telegram pending updates and session-retained text/)).toBeVisible();
+  await frame.getByRole("button", { name: /Synthetic Telegram pending update/ }).click();
+  await expect(frame.locator("#detail")).toContainText("Synthetic Telegram pending update");
+  expect((await page.evaluate(() => window.recordedCalls)).map((call) => call.name).sort()).toEqual(
+    ["list_conversations", "list_messages", "list_providers", "read_message"]);
+});
