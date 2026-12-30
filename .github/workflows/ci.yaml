@@ -21,6 +21,23 @@ jobs:
           python-version: '3.12'
       - uses: astral-sh/setup-uv@v7
       - run: python -m unittest discover -s tests
+  check-formal:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: .claude/skills/formal-verification/pnpm-lock.yaml
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - run: pnpm install --frozen-lockfile
+        working-directory: .claude/skills/formal-verification
+      - run: pnpm check:models
+        working-directory: .claude/skills/formal-verification
   check-browser:
     runs-on: ubuntu-latest
     steps:

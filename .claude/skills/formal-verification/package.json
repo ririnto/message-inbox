@@ -1,0 +1,13 @@
+{
+  "name": "@message-inbox/formal-verification",
+  "private": true,
+  "scripts": {
+    "check:models": "tlaplus check ReplyDispatch.tla --config ReplyDispatch.cfg && lean-verify --project \"$(pwd)\"",
+    "check:implementation": "cd ../../.. && python -m unittest discover -s tests -p test_formal_contract.py",
+    "check": "pnpm check:models && pnpm check:implementation"
+  },
+  "devDependencies": {
+    "@lean-plugin/cli": "^4.38.0-2026.12.21.1",
+    "@tlaplus-plugin/cli": "^1.8.0-2026.12.21.1"
+  }
+}
