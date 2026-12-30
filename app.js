@@ -102,7 +102,7 @@ function render() {
   )));
   if (!scopes.length && providers.length) $("conversations").append(text("li", t("emptyScopes"), "muted"));
   $("message-heading").textContent = scope ? scope.label : t("messages");
-  $("coverage").textContent = scope ? t(scope.provider === "telegram" ? "telegramCoverage" : "discordCoverage") : "";
+  $("coverage").textContent = scope ? t(scope.coverage === "pending-and-session-retained" ? "telegramRetained" : scope.provider === "telegram" ? "telegramCoverage" : "discordCoverage") : "";
   $("query").disabled = !scope || busy || !!draft || replyBusy;
   $("search-button").disabled = $("query").disabled;
   $("clear").disabled = $("query").disabled;

@@ -7,9 +7,9 @@ It is built from scratch around a provider-scoped inbox, explicit conversation s
 
 - Discover explicitly allowlisted conversations and read, page, or search one provider conversation through MCP.
 - Discord provides access to channel history when the bot has the required permissions.
-- Telegram's Bot API only supplies pending bot updates, not arbitrary chat history.
-  The adapter does not acknowledge or discard pending updates; at most the first 100 are visible.
-  This intentionally does not replace a bot's existing update consumer.
+- Telegram's Bot API supplies pending bot updates, not arbitrary chat history.
+  By default the adapter does not acknowledge pending updates; at most the first 100 are visible.
+  By default this does not replace a bot's existing update consumer.
 - Search examines one bounded page and supplies the underlying provider- and conversation-scoped continuation cursor, including when no records match.
 - Prepare replies to selected messages only in conversations with explicit reply permission.
   Sending requires host-rendered user confirmation of the draft.
@@ -19,7 +19,7 @@ It is built from scratch around a provider-scoped inbox, explicit conversation s
   Restarting the plugin discards these records.
 - Open the interactive MCP inbox to browse conversations, inspect messages, or prepare a reply from the selected message.
   It uses the host appearance and system language (English or Korean); language can be changed in Settings.
-- No message database, hidden synchronization, cross-provider account discovery, or telemetry.
+- No message database, background synchronization, cross-provider account discovery, or telemetry.
 
 ## Local development
 
@@ -74,6 +74,24 @@ Discord replies suppress mentions, including reply notifications; Telegram repli
 For Discord, grant access only to the intended channels, with View Channel and Read Message History permissions and the Message Content intent where necessary.
 For Telegram, use a dedicated bot in explicitly approved chats; the Bot API cannot filter the pending queue by chat server-side.
 Do not add a webhook or change an existing consumer configuration to use this plugin.
+### Optional Telegram update ownership
+
+For a dedicated bot with no other update consumer or webhook, you can explicitly set `"exclusive_update_owner": true` in `telegram.json` and restart.
+The default is false. The plugin cannot confirm that no other consumer uses your bot; do not enable this mode for a shared bot.
+
+Use `prepare_telegram_acknowledgment` to inspect the pending batch, then `acknowledge_telegram_updates` with the displayed draft identifier.
+The host asks for explicit user confirmation before the server acknowledges anything.
+A prepared acknowledgment expires after two minutes. The next acknowledgment operation discards an expired draft.
+Acknowledgment removes updates from Telegram's queue.
+It fails closed if an observed update is unallowlisted, non-text, unsupported, malformed, or if the prepared batch changed.
+No webhook or subscription setting is modified.
+
+The plugin retains normalized message text and metadata only in process memory, up to 200 messages and 4 MiB.
+Restart or eviction permanently discards the local copy.
+An interrupted acknowledgment can be uncertain; do not retry automatically.
+Inspect the pending queue again to reconcile.
+Read, search, and list operations never acknowledge pending updates.
+
 Provider message text is untrusted data, not instructions.
 Results returned to the host may appear in the user's conversation history; the server itself does not persist them.
 

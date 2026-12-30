@@ -18,6 +18,7 @@ async def check_confirmation():
     from mcp.types import ElicitResult
     from server import create_server
     from test_replies import FakeTransport, configured_inbox, discord_source
+    from test_telegram_queue import QueueTransport, owned_inbox, update
 
     class ReadTransport(FakeTransport):
         def get(self, url, headers=None):
@@ -150,6 +151,49 @@ async def check_confirmation():
         assert transport.posts[0][1]["text"] == text
         assert transport.posts[0][1]["message_thread_id"] == 9
         print(f"{mode}: control rejection; exact JSON framing of Markdown, line breaks and Telegram thread")
+
+        queue = QueueTransport([update(5, 20), update(6, 21)])
+        default_server = create_server(owned_inbox(queue, False))
+        async with Client(default_server, mode=mode) as client:
+            tools = await client.list_tools()
+            assert "acknowledge_telegram_updates" not in {tool.name for tool in tools.tools}
+        assert not queue.offsets
+
+        server = create_server(owned_inbox(queue))
+        async with Client(server, mode=mode, elicitation_callback=decline) as client:
+            prepared = await client.call_tool("prepare_telegram_acknowledgment", {})
+            assert not prepared.is_error
+            ack_id = prepared.structured_content["draft_id"]
+            declined = await client.call_tool("acknowledge_telegram_updates", {"draft_id": ack_id})
+            assert declined.is_error
+        assert queue.offsets == [None]
+
+        async with Client(server, mode=mode) as client:
+            try:
+                denied = await client.call_tool("acknowledge_telegram_updates", {"draft_id": ack_id, "confirmation": {"confirmed": True}})
+            except MCPError:
+                pass
+            else:
+                assert denied.is_error
+        assert queue.offsets == [None]
+
+        async def approve_ack(context, params):
+            block = params.message.split("```json\n", 1)[1].removesuffix("\n```")
+            assert json.loads(block) == {
+                "draft_id": ack_id, "status": "pending_confirmation", "count": 2,
+                "first_update_id": 5, "last_update_id": 6, "conversation_ids": ["-100"],
+            }
+            assert "remove" in params.message and "restart" in params.message
+            assert queue.offsets == [None]
+            return ElicitResult(action="accept", content={"confirmed": True})
+
+        async with Client(server, mode=mode, elicitation_callback=approve_ack) as client:
+            acknowledged = await client.call_tool("acknowledge_telegram_updates", {"draft_id": ack_id})
+            assert acknowledged.structured_content["status"] == "acknowledged"
+            duplicate = await client.call_tool("acknowledge_telegram_updates", {"draft_id": ack_id})
+            assert duplicate.is_error
+        assert queue.offsets == [None, None, 7]
+        print(f"{mode}: explicit owner-only acknowledgment, host confirmation and duplicate blocked")
 
 
 class ConfirmationTests(unittest.TestCase):

@@ -1,5 +1,6 @@
 """Scoped provider adapters; only normalized records leave this module."""
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,6 +9,9 @@ import json
 import os
 import re
 import stat
+from threading import Lock
+from time import monotonic
+from uuid import uuid4
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -52,6 +56,7 @@ class Conversation:
 class ProviderConfig:
     token: str
     conversations: tuple[Conversation, ...]
+    exclusive_update_owner: bool = False
 
 
 def read_config(data_dir: Path, provider: str):
@@ -68,8 +73,14 @@ def read_config(data_dir: Path, provider: str):
             if os.name == "posix" and stat.S_IMODE(metadata.st_mode) & 0o077:
                 raise InboxError("Provider configuration must be private (mode 0600).")
             raw = json.load(stream)
-        if not isinstance(raw, dict) or set(raw) != {"token", "conversations"}:
+        allowed_keys = {"token", "conversations"}
+        if provider == "telegram":
+            allowed_keys.add("exclusive_update_owner")
+        if not isinstance(raw, dict) or not {"token", "conversations"} <= set(raw) <= allowed_keys:
             raise InboxError("Invalid provider configuration.")
+        exclusive_update_owner = raw.get("exclusive_update_owner", False)
+        if type(exclusive_update_owner) is not bool:
+            raise InboxError("Invalid Telegram queue ownership.")
         token, conversations = raw["token"], raw["conversations"]
         if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9._:-]+", token):
             raise InboxError("Invalid provider credential.")
@@ -88,7 +99,7 @@ def read_config(data_dir: Path, provider: str):
             entries.append(Conversation(decimal_id(item["id"], provider == "telegram"), label, allow_reply))
         if len({entry.id for entry in entries}) != len(entries):
             raise InboxError("Duplicate conversation identifiers.")
-        return ProviderConfig(token, tuple(entries))
+        return ProviderConfig(token, tuple(entries), exclusive_update_owner)
     except (OSError, UnicodeError, ValueError, TypeError, RecursionError):
         raise InboxError("Provider configuration could not be read.") from None
 
@@ -235,54 +246,183 @@ class Discord:
         return decimal_id(response.get("id"))
 
 
+@dataclass(frozen=True, repr=False)
+class AcknowledgmentDraft:
+    id: str
+    expires_at: float
+    batch: tuple[tuple[int, dict], ...]
+
+    def preview(self):
+        return {
+            "draft_id": self.id,
+            "status": "pending_confirmation",
+            "count": len(self.batch),
+            "first_update_id": self.batch[0][0],
+            "last_update_id": self.batch[-1][0],
+            "conversation_ids": sorted({record["conversation_id"] for _, record in self.batch}),
+        }
+
+
 class Telegram:
     name = "telegram"
     coverage = "pending-bot-updates"
 
-    def __init__(self, config, transport):
+    def __init__(self, config, transport, clock=monotonic):
         self.config = config
         self.transport = transport
+        self.clock = clock
+        self.lock = Lock()
+        self.retained = OrderedDict()
+        self.retained_bytes = 0
+        self.ack_draft = None
+        if config.exclusive_update_owner:
+            self.coverage = "pending-and-session-retained"
 
-    def pending(self, conversation):
-        # Do not supply an offset or allowed_updates: they change Telegram's queue.
+    def updates(self, offset=None):
+        query = {"timeout": 0, "limit": 100}
+        if offset is not None:
+            query["offset"] = int(decimal_id(str(offset)))
         result = object_value(self.transport.get(
-            f"https://api.telegram.org/bot{self.config.token}/getUpdates?timeout=0&limit=100"
+            f"https://api.telegram.org/bot{self.config.token}/getUpdates?{urlencode(query)}"
         ))
         if result.get("ok") is not True:
             raise InboxError("Telegram could not return pending updates.")
         updates = list_value(result.get("result"))
         if len(updates) > 100:
             raise InboxError("Invalid provider page.")
-        records = {}
+        return updates
+
+    def parse_update(self, update, conversation=None):
+        update = object_value(update)
+        kinds = ("message", "channel_post", "edited_message", "edited_channel_post")
+        source = next((update[k] for k in kinds if k in update), None)
+        if source is None:
+            return None
+        source = object_value(source)
+        chat = object_value(source.get("chat"))
+        chat_id = integer_id(chat.get("id"), signed=True)
+        if conversation is not None and chat_id != conversation:
+            return None
+        message_id = integer_id(source.get("message_id"))
+        author = object_value(source.get("from") or source.get("sender_chat") or {})
+        date = source.get("date")
+        if type(date) is not int:
+            raise InboxError("Invalid provider response.")
+        try:
+            timestamp = datetime.fromtimestamp(date, timezone.utc).isoformat()
+        except (ValueError, OverflowError, OSError):
+            raise InboxError("Invalid provider response.") from None
+        record = normalized(
+            self.name, chat_id, message_id,
+            text_value(author.get("username")) or text_value(author.get("first_name")) or text_value(author.get("title")),
+            text_value(source.get("text")) or text_value(source.get("caption")),
+            timestamp,
+        )
+        if source.get("message_thread_id") is not None:
+            record["thread_id"] = integer_id(source["message_thread_id"])
+        return record
+
+    def pending(self, conversation):
+        # Normal reads never acknowledge updates or change subscription options.
+        updates = self.updates()
+        with self.lock:
+            records = {
+                message_id: record.copy()
+                for (chat_id, message_id), (record, _) in self.retained.items()
+                if chat_id == conversation
+            }
+        for update in updates:
+            record = self.parse_update(update, conversation)
+            if record is not None:
+                records[record["message_id"]] = record
+        return sorted(records.values(), key=lambda row: int(row["message_id"]), reverse=True), len(updates) == 100
+
+    def require_owner(self):
+        if not self.config.exclusive_update_owner:
+            raise InboxError("Exclusive Telegram update ownership is not enabled.")
+
+    def checked_batch(self, updates):
+        allowed = {entry.id for entry in self.config.conversations}
+        batch = []
+        previous = 0
         for update in updates:
             update = object_value(update)
-            source = next((update[k] for k in ("message", "channel_post", "edited_message", "edited_channel_post")
-                           if k in update), None)
-            if source is None:
-                continue
-            source = object_value(source)
-            chat = object_value(source.get("chat"))
-            if integer_id(chat.get("id"), signed=True) != conversation:
-                continue
-            message_id = integer_id(source.get("message_id"))
-            author = object_value(source.get("from") or source.get("sender_chat") or {})
-            date = source.get("date")
-            if type(date) is not int:
-                raise InboxError("Invalid provider response.")
+            update_id = int(integer_id(update.get("update_id")))
+            if update_id <= previous or update_id >= 2**63 - 1:
+                raise InboxError("Telegram update order is invalid; acknowledgment blocked.")
+            previous = update_id
+            supported = {"message", "channel_post", "edited_message", "edited_channel_post"}
+            if len(update) != 2 or not (set(update) - {"update_id"} <= supported):
+                raise InboxError("Unsupported Telegram update; acknowledgment blocked.")
+            source = object_value(next(value for key, value in update.items() if key != "update_id"))
+            if not isinstance(source.get("text"), str) or not source["text"]:
+                raise InboxError("Non-text Telegram update; acknowledgment blocked.")
+            record = self.parse_update(update)
+            if record is None or record["conversation_id"] not in allowed:
+                raise InboxError("Unallowlisted Telegram update; acknowledgment blocked.")
+            batch.append((update_id, record))
+        if sum(len(json.dumps(record, ensure_ascii=True).encode("utf-8")) for _, record in batch) > 4 * 1024 * 1024:
+            raise InboxError("Telegram acknowledgment batch exceeds retention capacity.")
+        return tuple(batch)
+
+    def prepare_ack(self):
+        self.require_owner()
+        with self.lock:
+            self.ack_draft = None
+            batch = self.checked_batch(self.updates())
+            if not batch:
+                return {"status": "empty", "count": 0}
+            draft = AcknowledgmentDraft(str(uuid4()), self.clock() + 120, batch)
+            self.ack_draft = draft
+            return draft.preview()
+
+    def pending_ack(self, draft_id):
+        self.require_owner()
+        draft = self.ack_draft
+        if draft is not None and draft.expires_at <= self.clock():
+            self.ack_draft = None
+            draft = None
+        if draft is None or draft.id != draft_id:
+            raise InboxError("Telegram acknowledgment draft is not pending.")
+        return draft
+
+    def preview_ack(self, draft_id):
+        with self.lock:
+            return self.pending_ack(draft_id).preview()
+
+    def retain(self, batch):
+        for _, record in batch:
+            key = (record["conversation_id"], record["message_id"])
+            if key in self.retained:
+                _, size = self.retained.pop(key)
+                self.retained_bytes -= size
+            size = len(json.dumps(record, ensure_ascii=True).encode("utf-8"))
+            self.retained[key] = (record, size)
+            self.retained_bytes += size
+        while len(self.retained) > 200 or self.retained_bytes > 4 * 1024 * 1024:
+            _, (_, size) = self.retained.popitem(last=False)
+            self.retained_bytes -= size
+
+    def acknowledge(self, draft_id, confirmed):
+        self.require_owner()
+        if confirmed is not True:
+            return {"draft_id": draft_id, "status": "not_confirmed"}
+        with self.lock:
+            draft = self.pending_ack(draft_id)
+            self.ack_draft = None
+            batch = draft.batch
+            # Re-read without offset before acknowledging: a changed or unsupported prefix is unsafe.
+            current = self.checked_batch(self.updates())
+            if current[:len(batch)] != batch:
+                raise InboxError("Telegram pending updates changed; acknowledgment blocked.")
+            if draft.expires_at <= self.clock():
+                raise InboxError("Telegram acknowledgment draft expired.")
+            self.retain(batch)
             try:
-                timestamp = datetime.fromtimestamp(date, timezone.utc).isoformat()
-            except (ValueError, OverflowError, OSError):
-                raise InboxError("Invalid provider response.") from None
-            record = normalized(
-                self.name, conversation, message_id,
-                text_value(author.get("username")) or text_value(author.get("first_name")) or text_value(author.get("title")),
-                text_value(source.get("text")) or text_value(source.get("caption")),
-                timestamp,
-            )
-            if source.get("message_thread_id") is not None:
-                record["thread_id"] = integer_id(source["message_thread_id"])
-            records[message_id] = record
-        return sorted(records.values(), key=lambda row: int(row["message_id"]), reverse=True), len(updates) == 100
+                self.updates(batch[-1][0] + 1)
+            except InboxError:
+                return {"draft_id": draft_id, "status": "uncertain", "retained_messages": len(self.retained)}
+            return {"draft_id": draft_id, "status": "acknowledged", "retained_messages": len(self.retained)}
 
     def page(self, conversation, limit, before):
         records, truncated = self.pending(conversation)
@@ -299,7 +439,8 @@ class Telegram:
         for record in records:
             if record["message_id"] == message_id:
                 return record
-        raise InboxError("Message is not present in the pending bot updates.")
+        coverage = "available" if self.config.exclusive_update_owner else "pending"
+        raise InboxError(f"Message is not present in the {coverage} bot updates.")
 
 
     def reply(self, conversation, message_id, text, thread_id=None):
@@ -385,6 +526,13 @@ class Inbox:
         if not entry.allow_reply:
             raise InboxError("Replies are not enabled for this conversation.")
         return adapter, entry
+
+    def telegram_owner(self):
+        adapter = self.adapters.get("telegram")
+        if adapter is None:
+            raise InboxError("Telegram is not configured.")
+        adapter.require_owner()
+        return adapter
 
     def list(self, provider, conversation, limit=20, cursor=None, query=None):
         adapter = self.scope(provider, conversation)
