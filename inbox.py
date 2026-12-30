@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from http.client import HTTPException
 import json
 import os
 import re
@@ -46,9 +47,9 @@ class ProviderConfig:
 
 def read_config(data_dir: Path, provider: str):
     path = data_dir / f"{provider}.json"
-    if not path.exists() and not path.is_symlink():
-        return None
     try:
+        if not path.exists() and not path.is_symlink():
+            return None
         if path.is_symlink() or not path.is_file():
             raise InboxError("Provider configuration must be a regular file.")
         with path.open("r", encoding="utf-8") as stream:
@@ -76,7 +77,7 @@ def read_config(data_dir: Path, provider: str):
         if len({entry.id for entry in entries}) != len(entries):
             raise InboxError("Duplicate conversation identifiers.")
         return ProviderConfig(token, tuple(entries))
-    except (OSError, UnicodeError, ValueError, TypeError):
+    except (OSError, UnicodeError, ValueError, TypeError, RecursionError):
         raise InboxError("Provider configuration could not be read.") from None
 
 
@@ -102,7 +103,7 @@ class HttpTransport:
         except HTTPError as exc:
             exc.close()
             raise InboxError(f"Provider request failed (HTTP {exc.code}).") from None
-        except (URLError, TimeoutError, OSError, UnicodeError, ValueError):
+        except (URLError, TimeoutError, OSError, HTTPException, UnicodeError, ValueError, RecursionError):
             raise InboxError("Provider request failed.") from None
 
 
@@ -200,6 +201,8 @@ class Telegram:
         if result.get("ok") is not True:
             raise InboxError("Telegram could not return pending updates.")
         updates = list_value(result.get("result"))
+        if len(updates) > 100:
+            raise InboxError("Invalid provider page.")
         records = {}
         for update in updates:
             update = object_value(update)

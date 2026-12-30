@@ -3,8 +3,10 @@ import os
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from socketserver import TCPServer, BaseRequestHandler
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from inbox import Conversation, HttpTransport, Inbox, InboxError, ProviderConfig, read_config
 
@@ -119,6 +121,14 @@ class InboxTests(unittest.TestCase):
             ("https://api.telegram.org/botPLACEHOLDER_TELEGRAM/getUpdates?timeout=0&limit=100", None)
         ] * 3)
 
+    def test_telegram_rejects_oversized_provider_page(self):
+        pending = {"ok": True, "result": [
+            telegram_update(i, i, -100) for i in range(1, 102)
+        ]}
+        inbox, _ = self.create_inbox([pending])
+        with self.assertRaisesRegex(InboxError, "Invalid provider page"):
+            inbox.list("telegram", "-100")
+
     def test_telegram_limit_and_missing_message(self):
         pending = {"ok": True, "result": [telegram_update(i, i, -999) for i in range(1, 101)]}
         inbox, transport = self.create_inbox([pending, pending])
@@ -155,7 +165,7 @@ class InboxTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             discord = root / "discord.json"
-            discord.write_text("not json")
+            discord.write_text("[" * 30000 + "0" + "]" * 30000)
             discord.chmod(0o600)
             telegram = root / "telegram.json"
             telegram.write_text(json.dumps({"token": "PLACEHOLDER", "conversations": [{"id": "-100", "label": "Example"}]}))
@@ -167,6 +177,28 @@ class InboxTests(unittest.TestCase):
             with self.assertRaisesRegex(InboxError, "configuration is invalid"):
                 inbox.list("discord", "100")
             self.assertEqual(transport.calls, [])
+
+    def test_transport_normalizes_deep_json_and_malformed_http_response(self):
+        for response in (
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"
+            + b"[" * 30000 + b"0" + b"]" * 30000,
+            b"SYNTHETIC_PRIVATE_PROVIDER_TEXT\r\n",
+        ):
+            with self.subTest(response_type=response[:8]):
+                class Handler(BaseRequestHandler):
+                    def handle(self):
+                        self.request.recv(4096)
+                        self.request.sendall(response)
+
+                with TCPServer(("127.0.0.1", 0), Handler) as server:
+                    thread = Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    try:
+                        with self.assertRaisesRegex(InboxError, r"^Provider request failed\.$"):
+                            HttpTransport().get(f"http://127.0.0.1:{server.server_address[1]}/synthetic")
+                    finally:
+                        server.shutdown()
+                        thread.join()
 
     def test_transport_does_not_follow_redirects_or_disclose_request_url(self):
         calls = []
@@ -191,6 +223,11 @@ class InboxTests(unittest.TestCase):
                 server.shutdown()
                 thread.join()
         self.assertEqual(calls, ["/SYNTHETIC_NOT_A_TOKEN"])
+
+    def test_config_path_error_is_normalized(self):
+        with patch.object(Path, "exists", side_effect=PermissionError("SYNTHETIC_PRIVATE_PATH")):
+            with self.assertRaisesRegex(InboxError, r"^Provider configuration could not be read\.$"):
+                read_config(Path("synthetic"), "discord")
 
     def test_config_file_absence_private_permissions_and_validation(self):
         with tempfile.TemporaryDirectory() as folder:
