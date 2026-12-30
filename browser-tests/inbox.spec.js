@@ -43,7 +43,14 @@ async function mount(page, { locale = "en-US", theme = "light", structuredLists 
       if (name === "list_providers") return reply(event, id, list(scopes.map((scope) => ({ provider: scope.provider, status: "configured" }))));
       if (name === "list_conversations") return reply(event, id, list(scopes));
       if (name === "list_messages" || name === "search_messages") {
+        if (window.failNextCursor && args.cursor) {
+          window.failNextCursor = false;
+          return reply(event, id, { isError: true, content: [{ type: "text", text: "Synthetic page failure" }] });
+        }
         const rows = messages[args.conversation_id];
+        if (window.updatedFirstPage && args.provider === "discord" && !args.cursor) {
+          rows[0].text = "Synthetic release refreshed";
+        }
         const result = { provider: args.provider, conversation_id: args.conversation_id, messages: name === "search_messages" ? rows.filter((row) => row.text.includes(args.query)) : args.cursor ? rows.slice(1) : rows.slice(0, 1),
           scanned: rows.length, next_cursor: args.cursor || args.provider === "telegram" ? null : "discord:100:20", pending_queue_limit_reached: args.provider === "telegram" };
         const delay = window.delayDiscord && args.provider === "discord" ? 250 : 0;
@@ -164,4 +171,59 @@ test("opted-in Telegram coverage identifies session retention without acknowledg
   await expect(frame.locator("#detail")).toContainText("Synthetic Telegram pending update");
   expect((await page.evaluate(() => window.recordedCalls)).map((call) => call.name).sort()).toEqual(
     ["list_conversations", "list_messages", "list_providers", "read_message"]);
+});
+
+test("previous refetches the scoped cursor, failed navigation preserves position, and search resets history", async ({ page }) => {
+  const frame = await mount(page);
+  const previous = frame.getByRole("button", { name: "Previous page" });
+  const next = frame.getByRole("button", { name: "Next page" });
+  await frame.getByRole("button", { name: /Synthetic engineering/ }).click();
+  await expect(frame.getByText(/Synthetic release is ready/)).toBeVisible();
+  await expect(previous).toBeDisabled();
+  await page.evaluate(() => { window.failNextCursor = true; });
+  await next.click();
+  await expect(frame.getByText("Could not load the selection. Try selecting it again.")).toBeVisible();
+  await expect(frame.getByText(/Synthetic release is ready/)).toBeVisible();
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeEnabled();
+  await next.click();
+  await expect(frame.getByText("Synthetic second message")).toBeVisible();
+  await expect(frame.locator("#page-info")).toContainText("Page 2");
+  await expect(previous).toBeEnabled();
+
+  await page.evaluate(() => { window.updatedFirstPage = true; });
+  await previous.focus();
+  await previous.press("Enter");
+  await expect(frame.getByText("Synthetic release refreshed")).toBeVisible();
+  await expect(frame.locator("#page-info")).toContainText("Page 1");
+  await expect(previous).toBeDisabled();
+  expect((await page.evaluate(() => window.recordedCalls.filter((call) => call.name === "list_messages"))).map((call) => call.args.cursor ?? null)).toEqual(
+    [null, "discord:100:20", "discord:100:20", null]);
+
+  await next.click();
+  await expect(previous).toBeEnabled();
+  await frame.getByLabel("Search this conversation").fill("release");
+  await frame.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(frame.getByText("Synthetic release refreshed")).toBeVisible();
+  await expect(previous).toBeDisabled();
+  await next.click();
+  await expect(previous).toBeEnabled();
+  await frame.getByRole("button", { name: /Synthetic notices/ }).click();
+  await expect(frame.getByText("Synthetic Telegram pending update")).toBeVisible();
+  await expect(previous).toBeDisabled();
+  await expect(frame.getByLabel("Search this conversation")).toHaveValue("");
+});
+
+test("a late next-page response cannot restore another conversation's cursor history", async ({ page }) => {
+  const frame = await mount(page);
+  await frame.getByRole("button", { name: /Synthetic engineering/ }).click();
+  await expect(frame.getByText(/Synthetic release is ready/)).toBeVisible();
+  await page.evaluate(() => { window.delayDiscord = true; });
+  await frame.getByRole("button", { name: "Next page" }).click();
+  await frame.getByRole("button", { name: /Synthetic notices/ }).click();
+  await expect(frame.getByText("Synthetic Telegram pending update")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.completedCalls.filter((call) => call.name === "list_messages").length)).toBe(3);
+  await expect(frame.getByText("Synthetic second message")).toHaveCount(0);
+  await expect(frame.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  await expect(frame.locator("#page-info")).toContainText("Page 1");
 });

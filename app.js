@@ -25,6 +25,7 @@ let scopes = [];
 let providers = [];
 let scope = null;
 let page = null;
+let cursorHistory = [null];
 let selected = null;
 let draft = null;
 let scopeRevision = 0;
@@ -82,10 +83,11 @@ async function call(name, args = {}) {
   if (items.length !== 1) throw new Error("Unexpected response");
   return items[0];
 }
-function row(title, meta, preview, active, onClick) {
+function row(title, meta, preview, active, onClick, disabled = false) {
   const li = document.createElement("li");
   const button = document.createElement("button");
   button.type = "button";
+  button.disabled = disabled;
   button.setAttribute("aria-pressed", String(active));
   button.append(text("span", title, "row-title"), text("span", meta, "row-meta"));
   if (preview !== undefined) button.append(text("span", preview, "row-preview"));
@@ -106,11 +108,12 @@ function render() {
   $("query").disabled = !scope || busy || !!draft || replyBusy;
   $("search-button").disabled = $("query").disabled;
   $("clear").disabled = $("query").disabled;
+  $("previous").disabled = busy || cursorHistory.length < 2 || !!draft || replyBusy;
   $("next").disabled = busy || !page?.next_cursor || !!draft || replyBusy;
-  $("page-info").textContent = busy ? t("loading") : page ? `${t("pageSummary")}: ${page.messages.length} / ${page.scanned}${page.pending_queue_limit_reached ? " · " + t("queueLimit") : ""}` : "";
+  $("page-info").textContent = busy ? t("loading") : page ? `${t("page")} ${cursorHistory.length} · ${t("pageSummary")}: ${page.messages.length} / ${page.scanned}${page.pending_queue_limit_reached ? " · " + t("queueLimit") : ""}` : "";
   $("messages").replaceChildren(...(page?.messages ?? []).map((message) => row(
     message.sender || t("sender"), dateText(message.timestamp), message.text || t("noText"),
-    selected?.message_id === message.message_id, () => chooseMessage(message)
+    selected?.message_id === message.message_id, () => chooseMessage(message), busy
   )));
   if (page && !page.messages.length) $("messages").append(text("li", t("emptyMessages"), "muted"));
   const details = $("detail");
@@ -162,15 +165,19 @@ async function chooseScope(entry) {
   query = "";
   $("query").value = "";
   const revision = scopeRevision + 1;
-  await loadPage(null);
+  await loadPage([null], true);
   if (revision === scopeRevision) $("message-heading").focus();
 }
-async function loadPage(cursor) {
-  if (!scope) return;
+async function loadPage(nextHistory, reset = false) {
+  if (!scope) return false;
   const revision = ++scopeRevision;
   const target = scope;
+  const cursor = nextHistory.at(-1);
   clearDetails();
-  page = null;
+  if (reset) {
+    page = null;
+    cursorHistory = [null];
+  }
   busy = true;
   notice = "loading";
   render();
@@ -179,19 +186,27 @@ async function loadPage(cursor) {
     if (cursor) args.cursor = cursor;
     if (query) args.query = query;
     const result = await call(query ? "search_messages" : "list_messages", args);
-    if (revision !== scopeRevision) return;
+    if (revision !== scopeRevision) return false;
+    const next = result.next_cursor;
+    const prefix = `${target.provider}:${target.conversation_id}:`;
     if (!sameScope(result, target) || !Array.isArray(result.messages) ||
-        result.messages.some((message) => !sameScope(message, target))) throw new Error("Wrong scope");
+        result.messages.some((message) => !sameScope(message, target)) ||
+        (next !== null && (typeof next !== "string" || !next.startsWith(prefix) || nextHistory.includes(next)))) {
+      throw new Error("Wrong scope or cursor");
+    }
     page = result;
+    cursorHistory = nextHistory;
     notice = "";
+    return true;
   } catch {
     if (revision === scopeRevision) notice = "readError";
+    return false;
   } finally {
     if (revision === scopeRevision) { busy = false; render(); }
   }
 }
 async function chooseMessage(message) {
-  if (blockDraft() || !sameScope(message, scope)) return;
+  if (blockDraft() || busy || !sameScope(message, scope)) return;
   clearDetails();
   const revision = detailRevision;
   detailNotice = "loading";
@@ -207,7 +222,7 @@ async function chooseMessage(message) {
 function search() {
   if (blockDraft() || !scope || busy) return;
   query = $("query").value.trim();
-  void loadPage(null);
+  void loadPage([null], true);
 }
 $("search-form").addEventListener("submit", (event) => { event.preventDefault(); search(); });
 $("search-button").addEventListener("click", search);
@@ -220,9 +235,22 @@ $("clear").addEventListener("click", () => {
   if (blockDraft() || !scope || busy) return;
   $("query").value = "";
   query = "";
-  void loadPage(null);
+  void loadPage([null], true);
 });
-$("next").addEventListener("click", () => { if (!blockDraft() && !busy && page?.next_cursor) void loadPage(page.next_cursor); });
+async function navigatePage(nextHistory, button) {
+  const revision = scopeRevision + 1;
+  const loaded = await loadPage(nextHistory);
+  if (revision === scopeRevision) {
+    if (loaded) $("message-heading").focus();
+    else button.focus();
+  }
+}
+$("previous").addEventListener("click", () => {
+  if (!blockDraft() && !busy && cursorHistory.length > 1) void navigatePage(cursorHistory.slice(0, -1), $("previous"));
+});
+$("next").addEventListener("click", () => {
+  if (!blockDraft() && !busy && page?.next_cursor) void navigatePage([...cursorHistory, page.next_cursor], $("next"));
+});
 async function prepareReply() {
   if (!selected || !scope?.allow_reply || replyBusy || draft || !$("reply-form").reportValidity()) return;
   const target = selected;
