@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises";
 
 const html = await readFile(new URL("../dist/index.html", import.meta.url), "utf8");
 
-async function mount(page, { locale = "en-US", theme = "light" } = {}) {
+async function mount(page, { locale = "en-US", theme = "light", structuredLists = true } = {}) {
   await page.setContent("<style>body{margin:0}iframe{border:0;width:100%;height:100vh}</style><iframe title='Message Inbox' sandbox='allow-scripts'></iframe>");
-  await page.evaluate(({ html, locale, theme }) => {
+  await page.evaluate(({ html, locale, theme, structuredLists }) => {
     const frame = document.querySelector("iframe");
     const scopes = [
       { provider: "discord", conversation_id: "100", label: "Synthetic engineering", allow_reply: true, coverage: "channel-history" },
@@ -24,7 +24,8 @@ async function mount(page, { locale = "en-US", theme = "light" } = {}) {
     let prepared;
     const reply = (event, id, result) => event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
     const structured = (value) => ({ content: [], structuredContent: value });
-    const list = (value) => ({ content: value.map((item) => ({ type: "text", text: JSON.stringify(item) })) });
+    const list = (value) => ({ content: value.map((item) => ({ type: "text", text: JSON.stringify(item) })),
+      ...(structuredLists ? { structuredContent: { result: value } } : {}) });
     window.addEventListener("message", (event) => {
       if (event.source !== frame.contentWindow) return;
       const { id, method, params } = event.data;
@@ -66,7 +67,7 @@ async function mount(page, { locale = "en-US", theme = "light" } = {}) {
       }
     });
     frame.srcdoc = html;
-  }, { html, locale, theme });
+  }, { html, locale, theme, structuredLists });
   return page.frameLocator("iframe");
 }
 
@@ -111,7 +112,7 @@ test("actual built resource browses explicit scopes, searches, paginates, and re
 });
 
 test("rejects stale responses and respects Korean host language, theme and settings override", async ({ page }) => {
-  const frame = await mount(page, { locale: "ko-KR", theme: "dark" });
+  const frame = await mount(page, { locale: "ko-KR", theme: "dark", structuredLists: false });
   await expect(frame.getByRole("heading", { name: "대화" })).toBeVisible();
   await expect(frame.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.evaluate(() => { window.delayDiscord = true; });

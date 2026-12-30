@@ -86,7 +86,10 @@ class StdioTests(unittest.TestCase):
                         opened = call(8, "tools/call", {"name": "open_inbox", "arguments": {}})
                         self.assertFalse(opened["result"].get("isError", False))
                     visible = call(3, "tools/call", {"name": "list_conversations", "arguments": {}})
-                    self.assertIn("Synthetic channel", json.dumps(visible))
+                    self.assertEqual(visible["result"]["structuredContent"]["result"], [
+                        {"provider": "discord", "coverage": "channel-history", "conversation_id": "100",
+                         "label": "Synthetic channel", "allow_reply": False}
+                    ])
                     self.assertNotIn("SYNTHETIC_NOT_A_TOKEN", json.dumps(visible))
                     denied = call(4, "tools/call", {
                         "name": "list_messages", "arguments": {"provider": "discord", "conversation_id": "999"},

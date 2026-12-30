@@ -72,9 +72,11 @@ function dateText(timestamp) {
 async function call(name, args = {}) {
   const result = await app.callServerTool({ name, arguments: args });
   if (result.isError) throw new Error("Tool failed");
-  if (result.structuredContent != null) return result.structuredContent;
+  const isList = name === "list_providers" || name === "list_conversations";
+  if (isList && Array.isArray(result.structuredContent?.result)) return result.structuredContent.result;
+  if (!isList && result.structuredContent != null) return result.structuredContent;
   const items = result.content.filter((item) => item.type === "text").map((item) => JSON.parse(item.text));
-  if (name === "list_providers" || name === "list_conversations") {
+  if (isList) {
     return items.length === 1 && Array.isArray(items[0]) ? items[0] : items;
   }
   if (items.length !== 1) throw new Error("Unexpected response");
@@ -159,8 +161,9 @@ async function chooseScope(entry) {
   scope = entry;
   query = "";
   $("query").value = "";
+  const revision = scopeRevision + 1;
   await loadPage(null);
-  $("message-heading").focus();
+  if (revision === scopeRevision) $("message-heading").focus();
 }
 async function loadPage(cursor) {
   if (!scope) return;
@@ -240,6 +243,10 @@ async function prepareReply() {
 }
 $("reply-form").addEventListener("submit", (event) => { event.preventDefault(); void prepareReply(); });
 $("prepare").addEventListener("click", () => void prepareReply());
+function replyOutcome(result) {
+  const states = ["pending_confirmation", "dispatching", "sent", "rejected", "uncertain", "not_confirmed", "unavailable"];
+  return result.draft_id === draft?.draft_id && states.includes(result.status) ? result.status : "confirmationError";
+}
 $("send").addEventListener("click", async () => {
   if (!draft || attempted || replyBusy) return;
   attempted = true;
@@ -248,7 +255,7 @@ $("send").addEventListener("click", async () => {
   render();
   try {
     const result = await call("send_reply", { draft_id: draft.draft_id });
-    replyNotice = result.draft_id === draft.draft_id ? result.status : "confirmationError";
+    replyNotice = replyOutcome(result);
   } catch { replyNotice = "confirmationError"; }
   finally { replyBusy = false; render(); $("status").focus(); }
 });
@@ -258,7 +265,7 @@ $("status").addEventListener("click", async () => {
   render();
   try {
     const result = await call("reply_status", { draft_id: draft.draft_id });
-    replyNotice = result.draft_id === draft.draft_id ? result.status : "confirmationError";
+    replyNotice = replyOutcome(result);
   } catch { replyNotice = "confirmationError"; }
   finally { replyBusy = false; render(); }
 });
