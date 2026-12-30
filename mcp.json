@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "message-inbox": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "--locked", "--script", "${PLUGIN_ROOT}/server.py", "--data-dir", "${PLUGIN_DATA}"]
+    }
+  }
+}
