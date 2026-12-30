@@ -4,6 +4,8 @@
 # ///
 """The native stdio entry point for Message Inbox."""
 
+import json
+
 from argparse import ArgumentParser
 from contextlib import contextmanager
 from pathlib import Path
@@ -78,11 +80,21 @@ def create_server(inbox):
     def ask_confirmation(draft_id: str):
         with provider_errors():
             draft = replies.preview(draft_id)
+        preview = {
+            "provider": draft["provider"],
+            "conversation_id": draft["conversation_id"],
+            "conversation_label": draft["conversation_label"],
+            "source_message_id": draft["source_message_id"],
+            "thread_id": draft["thread_id"],
+            "text": draft["text"],
+        }
+        # A JSON string represents line breaks explicitly; escaping backticks keeps
+        # provider/user text inside the code block even in Markdown-rendering hosts.
+        payload = json.dumps(preview, ensure_ascii=False, indent=2).replace("`", r"\u0060")
         return Elicit(
-            f"Send this reply to {draft['provider']} conversation {draft['conversation_id']} "
-            f"({draft['conversation_label']}), in reply to message {draft['source_message_id']}? "
-            "Review the exact text before confirming.\n\n"
-            f"--- Reply text ---\n{draft['text']}\n--- End reply text ---",
+            "Send the reply to the exact destination shown below? "
+            "Review the JSON values, including escaped line breaks, before confirming.\n\n"
+            f"```json\n{payload}\n```",
             ConfirmReply,
         )
 

@@ -53,10 +53,10 @@ class FakeTransport:
         return {"id": "21", "channel_id": "100", "message_reference": {"message_id": "20"}}
 
 
-def configured_inbox(transport, reply=True):
+def configured_inbox(transport, reply=True, label="Example"):
     return Inbox({
-        "discord": ProviderConfig("PLACEHOLDER_DISCORD", (Conversation("100", "Example", reply),)),
-        "telegram": ProviderConfig("PLACEHOLDER_TELEGRAM", (Conversation("-100", "Example", reply),)),
+        "discord": ProviderConfig("PLACEHOLDER_DISCORD", (Conversation("100", label, reply),)),
+        "telegram": ProviderConfig("PLACEHOLDER_TELEGRAM", (Conversation("-100", label, reply),)),
     }, transport)
 
 
@@ -113,7 +113,7 @@ class RepliesTests(unittest.TestCase):
     def test_invalid_telegram_mentions_and_empty_text_do_not_contact_provider(self):
         transport = FakeTransport()
         replies = Replies(configured_inbox(transport))
-        for text in (" ", "Hello @example", "tg://user?id=123", "😀" * 2000):
+        for text in (" ", "Hello @example", "한글@example", "Hello@example", "tg://user?id=123", "😀" * 2000):
             with self.assertRaises(InboxError):
                 replies.prepare("telegram", "-100", "20", text)
         self.assertEqual(transport.reads, [])

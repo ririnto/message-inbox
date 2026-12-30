@@ -53,6 +53,8 @@ Do not reuse a token across providers.
 Omitting `allow_reply` leaves that conversation read-only.
 Enable it only for an intended conversation and restart the stdio server after changing settings.
 For replies, the host must support interactive MCP elicitation and obtain the user's choice; the model cannot supply a confirmation tool argument.
+The confirmation shows the exact provider, conversation, message, thread and reply as JSON; line breaks in the reply appear as escaped values.
+Control and bidirectional formatting characters are rejected in replies and destination labels.
 Do not retry an uncertain reply before manually checking the provider.
 Discord replies suppress mentions, including reply notifications; Telegram replies with apparent mentions are rejected because the Bot API has no equivalent mention suppression option.
 For Discord, grant access only to the intended channels, with View Channel and Read Message History permissions and the Message Content intent where necessary.

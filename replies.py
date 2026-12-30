@@ -5,6 +5,7 @@ from threading import Lock
 from time import monotonic
 from uuid import uuid4
 import re
+import unicodedata
 
 from inbox import InboxError, SendRejected, decimal_id
 
@@ -33,6 +34,15 @@ class Draft:
         }
 
 
+def check_confirmation_text(value, *, multiline=False):
+    if any(
+        unicodedata.category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"}
+        and not (multiline and char == "\n")
+        for char in value
+    ):
+        raise InboxError("Reply destination or text contains unsupported control characters.")
+
+
 class Replies:
     def __init__(self, inbox, clock=monotonic):
         self.inbox = inbox
@@ -55,12 +65,14 @@ class Replies:
         decimal_id(message_id)
         if not isinstance(text, str) or not text.strip() or len(text) > 2000:
             raise InboxError("Reply text must contain 1 to 2000 characters.")
+        check_confirmation_text(entry.label)
+        check_confirmation_text(text, multiline=True)
         try:
             if len(text.encode("utf-16-le")) > 4000:
                 raise InboxError("Reply text exceeds the supported length.")
         except UnicodeEncodeError:
             raise InboxError("Reply text contains invalid characters.") from None
-        if provider == "telegram" and re.search(r"(?<![\w@])@[A-Za-z0-9_]+|tg://user\?", text, re.IGNORECASE):
+        if provider == "telegram" and re.search(r"@[A-Za-z0-9_]+|tg://user\?", text, re.IGNORECASE):
             raise InboxError("Telegram mentions are not supported in replies.")
         source = adapter.read(conversation, message_id)
         draft = Draft(
