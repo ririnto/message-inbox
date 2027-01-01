@@ -18,8 +18,6 @@ For TLA+ results and shortest counterexamples, use Pstack's `/statechart`; its s
 
 ## Coverage
 
-Last source correspondence: `0ce10f4a561fba723794213ed19245c81b57377b`.
-
 | Property | Formal model | Actual code | Runtime evidence |
 | --- | --- | --- | --- |
 | One draft produces at most one provider send attempt, including simultaneous confirmations, lost responses, and purge. | `assets/reply-dispatch/ReplyDispatch.tla`, `SingleAttempt` | `replies.py`: `Replies.dispatch`, `Replies.purge` | `tests/test_replies.py` confirmation, uncertain, concurrent, and HTTP transport checks; `tests/test_formal_contract.py` in-flight expiry and retry check |
@@ -37,11 +35,11 @@ The theorem does not prove the Python implementation, decimal range validation, 
 
 ## Maintenance
 
-Diff the covered source from the correspondence commit.
+Review the current covered source and relevant changes.
 Read moved functions and new callers that manipulate these states or identifiers, not just files named above.
 If any relevant contract changes, update the model and tests from the new source before running the check.
-Keep the previous correspondence commit when blocked.
-Advance it only after the revised model, proof, and actual runtime behavior pass and the deliberate failures below still fail.
+Treat correspondence as unconfirmed when blocked.
+Accept it only after the revised model, proof, and actual runtime behavior pass and the deliberate failures below still fail.
 
 In disposable copies, widen TLA+ `Claim` to also accept `dispatching`: TLC must find two callers posting one draft.
 Remove the provider component from Lean's `encode`: the scope theorem must no longer elaborate.
